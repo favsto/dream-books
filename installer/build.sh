@@ -50,16 +50,25 @@ done
 [ -f "$root/installer/welcome.it.txt" ] || { echo "installer/welcome.it.txt is missing" >&2; exit 1; }
 
 publish="$root/artifacts/publish/$arch"
-dotnet publish "$root/src/DreamBooks.App" -c Release -r "win-$arch" --self-contained -o "$publish"
+# WSL has no Linux dotnet, only Windows' dotnet.exe through interop (a WPF app is built by the Windows SDK): it needs
+# Windows paths. Git Bash has a plain dotnet on the PATH.
+if command -v dotnet >/dev/null 2>&1; then
+  dotnet_cmd=(dotnet)
+elif command -v dotnet.exe >/dev/null 2>&1; then
+  dotnet_cmd=(dotnet.exe)
+else
+  echo "dotnet not found (neither dotnet nor dotnet.exe on the PATH)" >&2; exit 1
+fi
+"${dotnet_cmd[@]}" publish "$(win "$root/src/DreamBooks.App")" -c Release -r "win-$arch" --self-contained -o "$(win "$publish")"
 
 # Windows shows the exe's file description in "Apri con" and Default apps.
-description="$(powershell -NoProfile -Command "(Get-Item '$(win "$publish")\\DreamBooks.App.exe').VersionInfo.FileDescription" | tr -d '\r')"
+description="$(powershell.exe -NoProfile -Command "(Get-Item '$(win "$publish")\\DreamBooks.App.exe').VersionInfo.FileDescription" | tr -d '\r')"
 [ "$description" = "Dream Books" ] || { echo "The exe's file description is '$description', expected 'Dream Books'" >&2; exit 1; }
 MSYS2_ARG_CONV_EXCL="*" "$iscc" "/DAppVersion=$version" "/DArch=$arch" "/DSourceDir=$(win "$publish")" "$(win "$script")"
 
 setup="$root/artifacts/installers/DreamBooks-$version-$arch-setup.exe"
 [ -f "$setup" ] || { echo "Expected output missing: $setup" >&2; exit 1; }
-product="$(powershell -NoProfile -Command "(Get-Item '$(win "$setup")').VersionInfo.ProductVersion" | tr -d "[:space:]")"
+product="$(powershell.exe -NoProfile -Command "(Get-Item '$(win "$setup")').VersionInfo.ProductVersion" | tr -d "[:space:]")"
 case "$product" in "$version"*) ;; *) echo "Installer version '$product' does not match $version" >&2; exit 1 ;; esac
 
 echo "OK: $setup ($(du -m "$setup" | cut -f1) MB, version $product)"

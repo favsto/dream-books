@@ -517,6 +517,7 @@ public partial class MainWindow : FluentWindow
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         Loaded -= OnLoaded;
+        ScreenWorkArea.FitWindow(this); // the fixed start size may be larger than the visible desktop (UI-01)
         try
         {
             switch (StartupPlan.Decide(StartupFile, restorable: _viewModel.Recovery is not null))

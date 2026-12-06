@@ -98,6 +98,7 @@ public sealed partial class InkSurface : FrameworkElement
     // Pen stroke in progress (UI thread copy of the points; the wet ink comes from the renderer).
     private List<InkPoint>? _penPoints;
     private int _penStylusId;
+    private bool _activationHooked;
     private bool _penHasPressure;
     private StrokeStyle _penStyle;
 
@@ -165,7 +166,17 @@ public sealed partial class InkSurface : FrameworkElement
         _presenter.AttachVisuals(_renderer.RootVisual, _renderer.DrawingAttributes);
         UpdateRendererEnabled(null);
         RefreshInk();
-        Loaded += (_, _) => RefreshIgnoredDevices(null);
+        Loaded += (_, _) =>
+        {
+            RefreshIgnoredDevices(null);
+
+            // Coming back to the app, Windows may have re-enumerated the tablets: new ids for the touch screen.
+            if (!_activationHooked && Window.GetWindow(this) is { } window)
+            {
+                _activationHooked = true;
+                window.Activated += (_, _) => RefreshIgnoredDevices(null);
+            }
+        };
     }
 
     public MainViewModel? ViewModel
@@ -413,7 +424,13 @@ public sealed partial class InkSurface : FrameworkElement
         var device = e.StylusDevice;
         if (!IsPen(device))
         {
-            return; // Fingers never ink nor erase: touch goes on to the viewport for pan and pinch.
+            // Fingers never ink nor erase: touch goes on to the viewport for pan and pinch. The renderer's touch
+            // filter may be stale (the list of tablets is refreshed only by pen events and after Windows re-enumerates
+            // the devices, e.g. when the app is activated again), so this finger may have started a wet trace: refresh the
+            // filter for the next contacts and drop that trace now, or it stays until the finger lifts.
+            RefreshIgnoredDevices(device);
+            DropWetInkOfFinger();
+            return;
         }
 
         e.Handled = true; // The pen never scrolls.
@@ -1199,11 +1216,31 @@ public sealed partial class InkSurface : FrameworkElement
         }
     }
 
+    /// <summary>
+    /// A finger that slipped past the renderer's filter drew a wet trace: switching the renderer off and on removes it.
+    /// Never during a live pen stroke (a resting palm must not cut the pen's ink).
+    /// </summary>
+    private void DropWetInkOfFinger()
+    {
+        if (_penPoints is not null || !_renderer.Enabled)
+        {
+            return;
+        }
+
+        _renderer.Enabled = false;
+        _renderer.Enabled = true;
+    }
+
     /// <summary>Tells the renderer which tablets are touch screens and which cursors are pen back ends.</summary>
     private void RefreshIgnoredDevices(StylusDevice? current)
     {
         var touchTablets = new HashSet<int>();
         var invertedStyluses = new HashSet<int>();
+        if (current?.TabletDevice is { Type: TabletDeviceType.Touch } currentTablet)
+        {
+            touchTablets.Add(currentTablet.Id); // the contact in hand, even if Tablet.TabletDevices is stale
+        }
+
         foreach (TabletDevice tablet in Tablet.TabletDevices)
         {
             if (tablet.Type == TabletDeviceType.Touch)
